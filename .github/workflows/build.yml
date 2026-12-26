@@ -1,0 +1,32 @@
+name: Build Forge mod
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: gradle
+      - name: Build reobfuscated mod
+        run: ./gradlew --no-daemon reobfShadowJar
+      - name: Verify packaged Mixin files
+        run: |
+          jar tf build/libs/YZ_Ljc_Bans-*.jar > build/entries.txt
+          grep -Fx 'mixins.yzljcbans.refmap.json' build/entries.txt
+          grep -Fx 'org/spongepowered/asm/launch/MixinTweaker.class' build/entries.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YzljcBans-1.8.9
+          path: build/libs/YZ_Ljc_Bans-*.jar
+          if-no-files-found: error

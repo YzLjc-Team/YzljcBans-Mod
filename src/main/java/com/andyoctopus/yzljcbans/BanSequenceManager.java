@@ -5,6 +5,8 @@ import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.gui.GuiDisconnected;
 import net.minecraft.client.gui.GuiMainMenu;
 import net.minecraft.client.gui.GuiMultiplayer;
+import net.minecraft.client.network.NetHandlerPlayClient;
+import net.minecraft.client.resources.I18n;
 import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.EnumChatFormatting;
 import net.minecraft.util.IChatComponent;
@@ -29,7 +31,7 @@ public class BanSequenceManager {
 
     public void startSequence(List<String> messageLines, long limboDelayMillis) {
         long now = System.currentTimeMillis();
-        this.activeSequence = new ActiveBanSequence(messageLines, now + limboDelayMillis);
+        this.activeSequence = new ActiveBanSequence(Minecraft.getMinecraft().getNetHandler(), messageLines, now + limboDelayMillis);
         notifyPlayer(EnumChatFormatting.GREEN + "[YzljcBans] Scheduled Limbo in " + formatMillis(limboDelayMillis) + ".");
     }
 
@@ -49,22 +51,22 @@ public class BanSequenceManager {
             return;
         }
 
-        if (mc.thePlayer == null || mc.theWorld == null) {
-            // Player may have disconnected manually; clean up to avoid stale tasks.
+        if (mc.thePlayer == null || mc.theWorld == null || mc.getNetHandler() != activeSequence.connection) {
+            // Never carry a pending disconnect into another session.
             activeSequence = null;
             return;
         }
 
         long now = System.currentTimeMillis();
 
-        if (!activeSequence.limboCommandSent && now >= activeSequence.limboTriggerMillis) {
-            sendLimboCommand(mc.thePlayer);
-            activeSequence.limboCommandSent = true;
+        if (!activeSequence.inLimbo && now >= activeSequence.limboTriggerMillis) {
+            enterLimbo(mc);
+            activeSequence.inLimbo = true;
             activeSequence.disconnectTriggerMillis = now + POST_LIMBO_DISCONNECT_DELAY_MS;
             return;
         }
 
-        if (activeSequence.limboCommandSent
+        if (activeSequence.inLimbo
                 && activeSequence.disconnectTriggerMillis > 0
                 && now >= activeSequence.disconnectTriggerMillis) {
             showBanScreen(activeSequence);
@@ -72,8 +74,11 @@ public class BanSequenceManager {
         }
     }
 
-    private void sendLimboCommand(EntityPlayerSP player) {
-        player.sendChatMessage("/limbo");
+    private void enterLimbo(Minecraft mc) {
+        EntityPlayerSP player = mc.thePlayer;
+        if (!mc.isIntegratedServerRunning()) {
+            player.sendChatMessage("/limbo");
+        }
         player.addChatMessage(new ChatComponentText(EnumChatFormatting.RED + "An exception occurred in your connection, so you have been routed to limbo!"));
 //        player.addChatMessage(new ChatComponentText(EnumChatFormatting.RED + "You were spawned in Limbo."));
 //        player.addChatMessage(new ChatComponentText(EnumChatFormatting.AQUA + "/limbo for more information."));
@@ -82,12 +87,21 @@ public class BanSequenceManager {
     private void showBanScreen(ActiveBanSequence sequence) {
         Minecraft mc = Minecraft.getMinecraft();
 
-        if (mc.theWorld != null) {
-            mc.theWorld.sendQuittingDisconnectingPacket();
+        IChatComponent messageComponent = new ChatComponentText(String.join("\n", sequence.messageLines));
+        if (mc.isIntegratedServerRunning()) {
+            // A null parent returns to the still-loaded world when the preview closes.
+            mc.displayGuiScreen(new GuiDisconnected(null, "Connection Lost", messageComponent) {
+                @Override
+                public void initGui() {
+                    super.initGui();
+                    buttonList.get(0).displayString = I18n.format("menu.returnToGame");
+                }
+            });
+            return;
         }
+        mc.theWorld.sendQuittingDisconnectingPacket();
         mc.loadWorld(null);
 
-        IChatComponent messageComponent = new ChatComponentText(String.join("\n", sequence.messageLines));
         GuiDisconnected banScreen = new GuiDisconnected(
                 new GuiMultiplayer(new GuiMainMenu()),
                 "Connection Lost",
@@ -132,16 +146,17 @@ public class BanSequenceManager {
     }
 
     private static final class ActiveBanSequence {
+        private final NetHandlerPlayClient connection;
         private final List<String> messageLines;
         private final long limboTriggerMillis;
 
-        private boolean limboCommandSent;
+        private boolean inLimbo;
         private long disconnectTriggerMillis = -1L;
 
-        private ActiveBanSequence(List<String> messageLines, long limboTriggerMillis) {
+        private ActiveBanSequence(NetHandlerPlayClient connection, List<String> messageLines, long limboTriggerMillis) {
+            this.connection = connection;
             this.messageLines = messageLines;
             this.limboTriggerMillis = limboTriggerMillis;
-            this.limboCommandSent = false;
         }
     }
 }
