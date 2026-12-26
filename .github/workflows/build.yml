@@ -25,8 +25,17 @@ jobs:
           jar tf build/libs/YZ_Ljc_Bans-*.jar > build/entries.txt
           grep -Fx 'mixins.yzljcbans.refmap.json' build/entries.txt
           grep -Fx 'org/spongepowered/asm/launch/MixinTweaker.class' build/entries.txt
+      - name: Append commit hash to build names
+        id: package
+        run: |
+          sha="${GITHUB_SHA:0:8}"
+          jars=(build/libs/YZ_Ljc_Bans-*.jar)
+          output="${jars[0]%.jar}-$sha.jar"
+          mv -- "${jars[0]}" "$output"
+          echo "jar=$output" >> "$GITHUB_OUTPUT"
+          echo "name=YzljcBans-1.8.9-$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: YzljcBans-1.8.9
-          path: build/libs/YZ_Ljc_Bans-*.jar
+          name: ${{ steps.package.outputs.name }}
+          path: ${{ steps.package.outputs.jar }}
           if-no-files-found: error
